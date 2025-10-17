@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tarot Falı: Üç Kart Açılımı</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+        // Firebase imports for single file
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, addDoc, collection, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- GLOBAL FIREBASE VARIABLES (Mandatory) ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db;
+        let auth;
+        let userId = null;
+        let isAuthReady = false;
+        
+        // Firebase Initialization and Authentication
+        async function initializeFirebase() {
+            if (Object.keys(firebaseConfig).length === 0) {
+                console.error("Firebase yapılandırması eksik. Veritabanı işlemleri çalışmayacaktır.");
+                return;
+            }
+
+            const app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+            setLogLevel('debug');
+
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Firebase kimlik doğrulama hatası:", error);
+            }
+
+            onAuthStateChanged(auth, (user) => {
+                if (user) {
+                    userId = user.uid;
+                    isAuthReady = true;
+                    console.log("Kullanıcı kimliği alındı:", userId);
+                } else {
+                    userId = null;
+                    isAuthReady = true; 
+                    console.warn("Kullanıcı oturumu bulunamadı. Anonim oturum açma bekleniyor.");
+                }
+            });
+        }
+        
+        // Expose function to global scope
+        window.startReading = startReading;
+        window.initializeFirebase = initializeFirebase;
+
+        /**
+         * Function to save the reading to Firestore (Kept for history, but summary will be static).
+         */
+        async function saveReading(readingData) {
+            if (!isAuthReady || !userId || !db) {
+                console.warn("Firestore hazır değil veya kullanıcı kimliği eksik. Okuma kaydedilemedi.");
+                return;
+            }
+
+            try {
+                const docRef = await addDoc(collection(db, `artifacts/${appId}/users/${userId}/tarot_readings`), {
+                    question: readingData.question,
+                    cards: readingData.cards.map(c => ({
+                        name: c.card.name,
+                        position: c.position,
+                        isReversed: c.isReversed
+                    })),
+                    summary: readingData.summary, // Static placeholder
+                    timestamp: new Date()
+                });
+                console.log("Okuma başarıyla kaydedildi, Belge ID:", docRef.id);
+            } catch (e) {
+                console.error("Firestore okuma kaydetme hatası:", e);
+            }
+        }
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Playfair+Display:wght@700&display=swap');
+        
+        /* --- OTANTİK MİSTİK TEMA RENKLERİ --- */
+        :root {
+            --color-deep-indigo: #1e1b4b; /* Derin Gece Mavisi */
+            --color-dark-slate: #272744; /* Koyu Taş */
+            --color-old-gold: #D4AF37; /* Otantik Altın/Bronz */
+            --color-deep-ruby: #881337; /* Derin Yakut Kırmızısı */
+            --color-parchment: #F5F5DC; /* Parşömen Beji */
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--color-deep-indigo);
+            color: #d1d5db; /* Açık Gri */
+        }
+        h1, h2 {
+            font-family: 'Playfair Display', serif;
+        }
+        
+        /* Kart Stilleri */
+        .tarot-card {
+            width: 100%;
+            height: 220px;
+            background-color: var(--color-dark-slate);
+            border: 4px solid var(--color-old-gold); 
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.7);
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+        
+        .card-front {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            padding: 1rem;
+            border-radius: 8px;
+            background-color: var(--color-parchment); /* Parşömen Rengi */
+            color: var(--color-deep-indigo); /* Koyu Metin */
+        }
+        
+        .card-back {
+            background: linear-gradient(45deg, #4c1d95, #7c3aed); /* Derin Mor Gradyan */
+            color: var(--color-old-gold);
+            font-size: 2rem;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            border-radius: 8px;
+        }
+        
+        /* Kart içeriği görünür olunca arka yüz gizlenecek */
+        .revealed .card-back {
+            display: none;
+        }
+
+        .reversed-card {
+            transform: rotate(180deg);
+            transition: transform 0.6s;
+        }
+        
+        /* Buton Stili (Yakut Kırmızısı/Bordo Vurgu) */
+        .magic-button {
+            background-color: var(--color-deep-ruby);
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 10px rgba(136, 19, 55, 0.5);
+        }
+        .magic-button:hover {
+            background-color: #a72350; /* Hafif Açık Yakut */
+            box-shadow: 0 6px 15px rgba(136, 19, 55, 0.8);
+        }
+
+        /* Input ve Alan Vurguları */
+        .input-bg {
+            background-color: var(--color-dark-slate);
+        }
+        .text-old-gold {
+            color: var(--color-old-gold);
+        }
+        .border-old-gold {
+            border-color: var(--color-old-gold);
+        }
+        .bg-result {
+            background-color: #3b0764; /* Derin Mor-Bordo Karışımı */
+        }
+    </style>
+</head>
+<body class="p-4 flex flex-col items-center min-h-screen">
+
+    <div class="w-full max-w-2xl space-y-8 pb-10">
+
+        <!-- Header Section -->
+        <header class="text-center space-y-2 pt-4">
+            <h1 class="text-5xl font-bold text-old-gold">Kaderin Sesi</h1>
+            <p class="text-lg text-gray-400">Üç Kart Açılımı: Geçmiş, Bugün ve Yarın</p>
+        </header>
+
+        <!-- Question Input Section -->
+        <section id="question-area" class="input-bg p-6 rounded-xl shadow-2xl space-y-4 border border-old-gold/50">
+            <label for="question-input" class="block text-xl font-semibold text-old-gold">Sorunuzu Yazın:</label>
+            <textarea
+                id="question-input"
+                rows="2"
+                placeholder="Açık ve net bir 'Tarot' sorusu sorun..."
+                class="w-full p-3 input-bg text-white rounded-lg border border-old-gold/30 focus:border-old-gold transition duration-200"
+            ></textarea>
+            <button
+                id="submit-button"
+                onclick="startReading()"
+                class="w-full py-3 text-white font-bold rounded-lg magic-button"
+            >
+                Giriş ve Kartları Seç
+            </button>
+        </section>
+
+        <!-- Reading Area (Hidden initially) -->
+        <section id="reading-area" class="hidden space-y-8">
+            
+            <!-- Cards Display -->
+            <div id="card-display" class="grid grid-cols-3 gap-4">
+                <!-- Card 1 (Durum) -->
+                <div id="card-1-container" class="card-container">
+                    <div class="tarot-card">
+                        <div class="card-back">🔮</div>
+                        <div class="card-front hidden"></div> <!-- Başlangıçta gizli -->
+                    </div>
+                    <p class="text-center mt-2 text-sm font-bold text-old-gold">1. Durum</p>
+                </div>
+                 <!-- Card 2 (Engel) -->
+                <div id="card-2-container" class="card-container">
+                    <div class="tarot-card">
+                        <div class="card-back">🔮</div>
+                        <div class="card-front hidden"></div>
+                    </div>
+                    <p class="text-center mt-2 text-sm font-bold text-old-gold">2. Engel/Yol</p>
+                </div>
+                 <!-- Card 3 (Sonuç) -->
+                <div id="card-3-container" class="card-container">
+                    <div class="tarot-card">
+                        <div class="card-back">🔮</div>
+                        <div class="card-front hidden"></div>
+                    </div>
+                    <p class="text-center mt-2 text-sm font-bold text-old-gold">3. Sonuç</p>
+                </div>
+            </div>
+
+            <!-- Detailed Meanings -->
+            <div id="meanings-area" class="input-bg p-6 rounded-xl shadow-xl space-y-6 border border-old-gold/50">
+                <h2 class="text-3xl font-bold text-old-gold text-center mb-4">Kartların Açıklamaları</h2>
+                <div id="meaning-1"></div>
+                <div id="meaning-2"></div>
+                <div id="meaning-3"></div>
+            </div>
+
+            <!-- Final Result/Summary -->
+            <div id="result-area" class="bg-result p-6 rounded-xl shadow-xl border-l-4 border-old-gold">
+                <h2 class="text-3xl font-bold text-old-gold mb-3">Sonuç Yorumu (Kartların Toplam Enerjisi)</h2>
+                <div id="final-summary" class="text-lg text-gray-300 leading-relaxed prose prose-invert max-w-none">
+                    <p>Seçilen üç kart, sorunuzun enerjisi ve mevcut durumunuzla rezonansa giren rehberlik sunmaktadır. Durum, Engel/Yol ve Sonuç kartlarının anlamlarını birleştirerek, sorunuzun potansiyel sonucuna ve atmanız gereken adımlara dair derin bir kişisel yorum çıkarabilirsiniz.</p>
+                    <p>Bu açılım, hayat yolculuğunuzda size ışık tutmak için tasarlanmıştır. Unutmayın: En doğru cevap, her zaman kendi sezgilerinizde gizlidir.</p>
+                </div>
+            </div>
+            
+        </section>
+        
+        <!-- Loading Modal (Hidden initially) -->
+        <div id="loading-overlay" class="fixed inset-0 bg-black bg-opacity-70 hidden items-center justify-center z-50">
+            <div class="text-center bg-deep-ruby/80 p-8 rounded-lg shadow-xl border border-old-gold">
+                <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-old-gold mx-auto mb-4"></div>
+                <p id="loading-text" class="text-lg text-white">Tarot kartları çekiliyor ve okuma hazırlanıyor...</p>
+            </div>
+        </div>
+
+    </div>
+    
+    <script>
+        // --- JAVASCRIPT LOGIC ---
+
+        // Tarot Card Data (Major Arcana - Expanded to 22 cards)
+        const TAROT_DECK = [
+            // --- BÜYÜK ARKANA (Major Arcana) - 22 Kart ---
+            { id: 0, name: "Deli", emoji: "🤪", upright: "Bilinmeyene doğru atılan cesur, inanç dolu bir adımı simgeler. Yeni bir yolculuğa çıkma, sınırsız potansiyeli kucaklama ve masumiyetle ilerleme zamanıdır. Bu kart, hayatın size sunduğu riskleri kabul etmeniz gerektiğini gösterir. Bu, özgürlüğün ve heyecan verici maceraların habercisidir.", reversed: "Perhizsizlik, aceleci kararlar ve sonuçlarını düşünmeden hareket etme uyarısıdır. Hazırlıksız yakalanma, önemli sorumluluklardan kaçınma veya mantıksız davranma eğilimine işaret eder. Bir durum hakkında derinlemesine düşünmeniz gerektiğini belirtir. Kaostan kaçının.", summary: "Bilinmeyene doğru cesur bir adım atma zamanı." },
+            { id: 1, name: "Büyücü", emoji: "🪄", upright: "Yeteneklerinizi ve kaynaklarınızı bir araya getirerek somut sonuçlar elde etme gücünü temsil eder. Harekete geçme, odaklanma ve irade gücü ile bir projeyi başlatma dönemi. Başarılı olmak için ihtiyacınız olan her şeye sahipsiniz. Kendinize olan inancınızla dünyayı şekillendireceksiniz.", reversed: "Gücün manipülasyon amaçlı kullanılması, engellenmiş yetenekler veya iktidarsızlık hissi. Fırsatları görmezden gelme ya da enerjinizi boşa harcama eğilimi olabilir. Kontrolü kaybetmekten korkmak yerine, içsel gücünüzü yeniden bulun. Yeteneklerinizi dürüstçe kullanın.", summary: "Başarılı olmak için ihtiyacınız olan her şeye sahipsiniz; şimdi harekete geçin." },
+            { id: 2, name: "Azize", emoji: "🤫", upright: "Gizem, sezgi ve bilinçaltı bilgiye işaret eder. Cevapları dış dünyada değil, sessizce içe dönerek bulmanız gerektiğini söyler. Sabır, pasiflik ve bilinçaltınızdaki sırları dinleme dönemidir. İçsel huzur ve ruhsal aydınlanma için hazır olun.", reversed: "Bastırılmış sezgi, yüzeyde kalma veya sırların açığa çıkması. Gerçeği görmezden gelme veya içgüdülerinize güvenmeme eğilimi taşıyabilirsiniz. İçinizdeki sesi dinlemek için kendinize daha fazla zaman ayırın. Bilinçaltınızın size söylediklerine kulak verin.", summary: "İç sesinizi dinleyin ve sabırlı olun, cevap içeride." },
+            { id: 3, name: "İmparatoriçe", emoji: "👑", upright: "Yaratıcılık, annelik, doğa ve bereketin zirvesidir. Bu kart, duygusal ve fiziksel bolluğu, lüksü ve güzelliği simgeler. Kendinizi ve çevrenizi beslemeye odaklanmanız gereken verimli bir dönemdir. Doğanın ve dişil enerjinin gücünü kucaklayın.", reversed: "Yaratıcı tıkanıklık, annelik sorunları veya boşa harcanan kaynaklara işaret eder. Maddi veya duygusal bağımlılıklar söz konusu olabilir. Kendinize bakmayı ihmal etmeyin ve yaratıcı enerjinizi yeniden akıtın. Bolluk akışınızı engelleyen nedir?", summary: "Büyüme ve refah için kendinize ve çevrenize yatırım yapın." },
+            { id: 4, name: "İmparator", emoji: "🏛️", upright: "Otorite, yapı, düzen ve disiplini temsil eder. Sağlam bir temel kurma, mantıkla hareket etme ve sorumluluk alma zamanıdır. Baba figürünü veya kurallar koyan güçlü liderliği ifade eder. Hayatınızda sağlam sınırlar çizin.", reversed: "Tiranlık, aşırı kontrol etme isteği, katılık veya tam tersi, zayıf liderlik ve düzensizlik. Kontrolü kaybetme korkusuyla hareket etmek yerine, esnek liderlik göstermeyi öğrenin. Yeterince disiplinli olup olmadığınızı gözden geçirin. Otoriteye karşı gelme eğilimi olabilir.", summary: "Disiplin ve net kurallar sizi başarıya götürecektir." },
+            { id: 5, name: "Aziz", emoji: "🙏", upright: "Gelenek, manevi rehberlik ve uyum arayışını simgeler. Bir akıl hocasına, resmi eğitime veya kurumsal inanç sistemlerine başvurmanız gerektiğini gösterir. Doğru yolu bulmak için geleneksel bilgelikten faydalanın. Kutsal bilgeliği arayın.", reversed: "Asilik, gelenekten sapma veya kendi yolunuzu bulma isteği. Kurallara uymama veya kısıtlanmış hissetme söz konusu olabilir. Kişisel inançlarınızla dış beklentiler arasındaki dengeyi bulun. Kendi bilginize güvenmeyi öğrenin.", summary: "Doğru yolu bulmak için geleneksel yöntemlerden yardım alın." },
+            { id: 6, name: "Aşıklar", emoji: "❤️", upright: "Büyük kararlar, uyum ve değerler üzerine kurulu ilişkileri işaret eder. Sadece romantik aşkı değil, aynı zamanda etik seçimler yapma ve kalbinizin rehberliğini takip etme zorunluluğunu da temsil eder. Seçiminizin sonuçlarını kucaklayın. İlişkilerinizdeki derin uyumu hissedin.", reversed: "Uyumsuzluk, dengesizlik, kötü seçimler, ayrılık veya pişmanlık duyulan seçimlere işaret eder. Değerlerinizle çelişen bir karar vermiş olabilirsiniz. İlişkilerinizdeki sorunların kaynağını dürüstçe inceleyin. Yanlış seçimler size pahalıya patlayabilir.", summary: "Büyük bir karar eşiğindesiniz; kalbinizi dinleyin." },
+            { id: 7, name: "Savaş Arabası", emoji: "⚔️", upright: "Zafer, irade gücü, öz kontrol ve azimle ilerlemeyi simgeler. Engelleri aşmak için kendinize olan güveni ve kararlılığı gösterir. Kontrollü ve odaklanmış bir şekilde hedefinize doğru ilerliyorsunuz. İçsel çatışmalarınızı yönetme gücünüz var.", reversed: "Yön kaybı, engellenme, öz kontrol eksikliği veya saldırganlık. Dağınık enerji ve belirsizlik nedeniyle ilerlemekte zorlanıyor olabilirsiniz. Tekrar odaklanın ve yol haritanızı netleştirin. Kontrolü bırakmak felakete yol açabilir.", summary: "İlerlemeniz için güçlü bir irade ve odaklanma gereklidir." },
+            { id: 8, name: "Güç", emoji: "🦁", upright: "İçsel kuvvet, cesaret, şefkat ve sabırla zorlukların üstesinden gelmeyi temsil eder. Dışarıdan zorlamak yerine, nazik ve kararlı bir özgüvenle durumu yönetme yeteneğinizi gösterir. Hayvan içgüdülerinizle mantığınızı dengeleyin.", reversed: "Zayıflık, kendine şüphe, öz disiplin eksikliği ve kontrol kaybı hissi. Korku ve güvensizlik enerjinizi düşürüyor olabilir. İçinizdeki aslanı serbest bırakın ve gücünüze inanın. Zorbalıktan kaçının.", summary: "Nazik bir kararlılıkla engellerin üstesinden geleceksiniz." },
+            { id: 9, name: "Ermiş", emoji: "🕯️", upright: "Yalnızlık, iç gözlem, rehberlik ve bilgelik arayışını işaret eder. Yanıtları bulmak için dış dünyanın karmaşasından uzaklaşma, düşünme ve iç dünyanıza dönme ihtiyacını gösterir. Bir rehberin ışığını takip etme zamanıdır. Kendi doğrularınızı keşfedin.", reversed: "İzolasyon, aşırı çekingenlik veya başkalarından kaçınma eğilimi. Yalnız kalma korkusu veya başkalarının tavsiyesini dinlememe inatçılığı söz konusu olabilir. Tekrar dış dünyaya açılmayı düşünün. Gururunuzu bir kenara bırakın.", summary: "Cevapları bulmak için dünyadan biraz uzaklaşma ve düşünme ihtiyacı." },
+            { id: 10, name: "Kader Çarkı", emoji: "☸️", upright: "Hayatınızda büyük bir dönüm noktası, dönüş ve kaçınılmaz bir döngünün başlamasını simgeler. İyi şans, fırsatlar ve kaderin size gülümsediği bir döneme girdiğinizi gösterir. Değişimi kabul edin. Evrenin ritmini hissedin.", reversed: "Kötü şans, kesintiler, kontrol dışı veya olumsuz olaylar. Değişime direniş veya kaderin size karşı çalıştığı hissi yaşayabilirsiniz. Kontrol edemediklerinizi bırakmayı öğrenin. Gecikmeler can sıkıcı olabilir.", summary: "Kaderiniz dönüyor; değişimi kabul edin." },
+            { id: 11, name: "Adalet", emoji: "⚖️", upright: "Adalet, hakikat, yasal konular ve neden-sonuç dengesini temsil eder. Her şeyin adil bir sonuca ulaşacağını ve eylemlerinizin sonuçlarıyla yüzleşeceğinizi gösterir. Objektif ve dürüst kararlar alma zamanıdır. Etik değerlerinizi koruyun.", reversed: "Haksızlık, önyargı, yasal sorunlar veya adaletsiz bir sonuçla karşılaşma. Vicdanınızla ilgili sorunlar veya dürüstlük eksikliği olabilir. Adil olmayı veya hakkınızı aramayı öğrenin. Hukuki sorunlara dikkat edin.", summary: "Denge ve hakikat arayışında olmanız gereken bir dönem." },
+            { id: 12, name: "Asılan Adam", emoji: "🧘", upright: "Fedakarlık, yeni bir bakış açısı kazanma ve teslimiyeti simgeler. Bir durumu tersine çevirmek için kendinizden vazgeçme veya beklemeye alma ihtiyacını gösterir. Bir şeyi bırakmanın size özgürlük getireceğini anlayın. Yeni bir bakış açısı mucizeler yaratır.", reversed: "Direniş, duraksama, boşuna çaba veya kendinizi feda etmekten kaçınma. Hareketsizlik veya bir durumdan kaçınma eğilimi söz konusu olabilir. Yeni bir bakış açısı kazanmak için gönüllü olarak mola verin. Başkalarının beklentilerine direnç gösterin.", summary: "Durumu tersine çevirmek için bakış açınızı değiştirin." },
+            { id: 13, name: "Ölüm", emoji: "💀", upright: "Fiziksel ölümden çok, büyük bir değişim, dönüşüm ve bir dönemin kaçınılmaz sonunu temsil eder. Yeni bir başlangıç için eskiyi bırakma ve geçmişi geride bırakma zorunluluğu. Kabuk değiştirme zamanı geldi.", reversed: "Durgunluk, değişime direniş, yavaşlık veya gerekli değişimi erteleme. Geçmişe tutunma korkusu ilerlemenizi engelliyor olabilir. Bitişleri kucaklayın, çünkü yeniye yer açarlar. Zorla değişimi engellemeyin.", summary: "Büyük ve kaçınılmaz bir dönüşüm kapıda." },
+            { id: 14, name: "Denge", emoji: "💧", upright: "Uyum, ılımlılık, sabır ve amaç arayışını temsil eder. Hayatın farklı yönlerini birleştirme ve dengeyi bulma yeteneğini gösterir. Sabırla ve uyumla hareket ederek doğru çözümü bulacaksınız. İhtiyatlı ve ölçülü olun.", reversed: "Dengesizlik, aşırılık, çatışma veya uyumsuzluk. Hayatınızdaki dengesiz noktalar sağlığınızı veya ilişkilerinizi etkiliyor olabilir. Sakinliği ve orta yolu bulmaya çalışın. Aşırı uçlardan kaçının.", summary: "Sabırla ve uyumla hareket etme zamanı." },
+            { id: 15, name: "Şeytan", emoji: "😈", upright: "Maddi bağlanma, bağımlılık, gölge benlik ve sizi tutsak eden zincirleri simgeler. Çaresizlik veya kısıtlama hissi, ancak bunun kendi yarattığınız bir durum olduğunu anlamanız gerekir. Aşırıya kaçan arzulara dikkat edin. Esaretiniz sadece bir illüzyon.", reversed: "Kopma, kurtuluş, gölgeyle yüzleşme ve özgürleşme. Zincirleri kırma ve bağımlılıklardan kurtulma gücünü bulma dönemi. Kendi gücünüzü geri alın. Bağımlılıklardan kurtulmaya odaklanın.", summary: "Sizi neyin bağladığını görün ve özgürleşin." },
+            { id: 16, name: "Yıkılan Kule", emoji: "⚡", upright: "Ani değişim, kaos, yıkım ve açığa çıkmayı temsil eder. Yanlış temeller üzerine kurulmuş eski yapıların zorunlu olarak yıkılması. Bu kriz, size yeni bir temel atma fırsatı sunar. Göz açıcı bir uyanış yaşayacaksınız.", reversed: "Felaketten kaçınma, yavaş değişim veya direniş. Eski, işe yaramayan yapıya tutunma çabası daha büyük bir yıkıma neden olabilir. Değişimin yıkıcı etkisini kabul edin. Kaçınılmaz yıkımı ertelemeyin.", summary: "Beklenmedik bir kriz, yeni bir temel atmanızı gerektiriyor." },
+            { id: 17, name: "Yıldız", emoji: "🌟", upright: "Umut, ilham, manevi bağlantı ve yenilenmeyi işaret eder. Evrenin size rehberlik ettiğini ve geleceğe dair iyimser olmanız gerektiğini gösterir. Bu kart, huzur ve dinginlik getirir. Hayallerinize doğru güvenle ilerleyin.", reversed: "Umutsuzluk, inançsızlık, ilham eksikliği veya karamsarlık. Hayal kırıklığı nedeniyle kendinizi kaybolmuş hissedebilirsiniz. İnancınızı yeniden bulun ve kendinizi sevin. Şüpheleriniz sizi engelliyor.", summary: "Yolunuz aydınlanıyor; umut ve inançla ilerleyin." },
+            { id: 18, name: "Ay", emoji: "🌙", upright: "Yanılma, sezgi, bilinçaltı ve korkuları simgeler. Gerçekleri net görememe, yanılsamalar ve duygusal derinlik söz konusu olabilir. Duygusal manzaranız belirsizdir; sezgilerinize güvenin. Gizemli bir dönem.", reversed: "Korkunun salınması, kafa karışıklığının netleşmesi ve gerçeklerle yüzleşme. Nihayet yanılsamaları aşarak yolunuzu bulmaya başlıyorsunuz. Açığa çıkan sırlar sizi özgürleştirecektir. Gerçekliği kabul edin.", summary: "Duygusal derinlik ve bilinçaltı rehberliği dinleyin." },
+            { id: 19, name: "Güneş", emoji: "☀️", upright: "Başarı, neşe, canlılık, aydınlanma ve mutluluğun en yüksek ifadesidir. Tüm engellerin kalktığı, pozitiflik ve tam bir açıklık dönemidir. Başarı ve uyum sizi bekliyor. Hayatınızın en parlak anları.", reversed: "Neşe eksikliği, geçici başarı, karamsarlık veya gecikmiş mutluluk. İçsel mutluluğu bulmakta zorlanma veya gerçek başarıyı görememe. Durumu yeniden aydınlatın. Kendinizi görmezden gelmeyin.", summary: "Mutluluk, canlılık ve başarı sizi bekliyor." },
+            { id: 20, name: "Yargı", emoji: "🎺", upright: "Yeniden doğuş, içsel çağrı, değerlendirme ve affı temsil eder. Hayatınızın gidişatını belirleyecek kritik bir karar verme zamanı. Geçmişi geride bırakarak, yeni bir hayata uyanış. Yüksek benliğinizin çağrısını dinleyin.", reversed: "Kendini sorgulama, şüphe, erteleme veya kötü kararlar. Geçmiş hataların peşini bırakmaması veya kendinizi yargılama döngüsünden çıkamama. Kendinize karşı nazik olun. Kaçınılmaz olanı ertelemeyin.", summary: "Geçmişi değerlendirerek geleceğe dair kritik bir karar alın." },
+            { id: 21, name: "Dünya", emoji: "🌍", upright: "Tamamlanma, başarı, seyahat ve entegrasyonu işaret eder. Bir döngünün veya projenin başarıyla bitişi ve hedeflerinize ulaşma. Tamamlanma hissi ve küresel farkındalık. Evrenle uyum içindesiniz.", reversed: "Yarım kalmışlık, kısır döngü, gecikme veya hedefe ulaşmakta zorlanma. Engeller nedeniyle projelerinizi bitirememek. Döngüyü tamamlamak için son çabayı gösterin. Engeller sadece geçicidir.", summary: "Projeniz veya döngünüz başarıyla tamamlanmak üzere." },
+            
+            // --- KÜÇÜK ARKANA (Minor Arcana) - Değnekler (Wands) - 14 Kart ---
+            { id: 22, name: "Değnek Ası", emoji: "🪵", upright: "Yeni bir yaratıcı projenin, ilhamın veya maceranın ilk tohumudur. Coşku ve enerji dolu yeni başlangıçlar sizi çağırıyor. Bu kart, atılım yapma ve potansiyelinizi ortaya çıkarma gücüdür. Ruhunuz ateşleniyor.", reversed: "Gecikmeler, ilham eksikliği, yaratıcı tıkanıklık. Enerjinizin yanlış yönlendirilmesi veya bir fırsatı kaçırma endişesi. Harekete geçmek için doğru zamanı beklemeyin, kendiniz yaratın. İnisiyatif almanız gerekiyor.", summary: "Yeni bir enerji ve başlangıç sizi çağırıyor." },
+            { id: 23, name: "Değnek İkilisi", emoji: "🗺️", upright: "Gelecek planları yapma, ilerleme ve iki seçenek arasında karar verme anıdır. Kişisel gücünüzü kullanarak dünyayı keşfetme isteği. İç ve dış dünyanız arasındaki dengeyi bulma. Vizyonunuzu genişletin.", reversed: "Korku, yetersiz hazırlık, kararsızlık veya geri adım atma. Konfor alanınızdan çıkmaktan çekinme eğilimi. Risk almadan büyük ilerleme kaydedemeyeceğinizi unutmayın. Belirsizlik sizi durduruyor.", summary: "Büyük planlar yapma ve ilk adımı atma zamanı." },
+            { id: 24, name: "Değnek Üçlüsü", emoji: "🚢", upright: "İşbirliği, ileri görüş ve genişlemeyi temsil eder. Projenizin meyvelerini görmeye başladığınız, işbirliği yaparak büyüdüğünüz bir dönem. Ufukta yeni fırsatlar görünüyor. Geleceğe güvenle bakın.", reversed: "Engellenme, gecikmeler, güven eksikliği veya vizyon eksikliği. Planlarınızı uygularken beklenmedik zorluklarla karşılaşabilirsiniz. Desteğinizi kaybetmeyin ve sabırla bekleyin. İlerlemeyi engelleyen nedir?", summary: "Geleceği görme ve işbirliği yapma." },
+            { id: 25, name: "Değnek Dörtlüsü", emoji: "🎉", upright: "Kutlama, uyum, istikrar ve eve dönüş sevincidir. Bir başarının resmi olarak tanınması ve güvende hissedilen bir temel kurma. Mutlu bir ev veya ilişki dönemi. Ailevi uyumu deneyimleyin.", reversed: "İstikrarsızlık, tamamlanmamış kutlama veya geçici uyum. Ev veya ilişki içinde güvensizlik hissi. Temelinizi sağlamlaştırmaya odaklanın. Huzuru yeniden inşa edin.", summary: "Başarılarınızı kutlayın ve güvende hissedin." },
+            { id: 26, name: "Değnek Beşlisi", emoji: "🤺", upright: "Rekabet, anlaşmazlık, mücadele ve küçük çatışmaları simgeler. Bu, yapıcı bir tartışma veya enerjik bir rekabet olabilir. İç ve dış mücadelelerle yüzleşme ve ayakta kalma. Enerjinizi yapıcı kullanın.", reversed: "Çatışmadan kaçınma, uyum sağlama veya anlaşmazlıkları çözme çabası. Kaosu bastırma isteği. Mücadeledeki enerjiyi yapıcı bir yola yönlendirin. Ortak bir zemin bulun.", summary: "İç ve dış mücadelelerle yüzleşme." },
+            { id: 27, name: "Değnek Altılısı", emoji: "🏆", upright: "Zafer, halk onayı, başarı ve tanınmayı temsil eder. Zorlu bir dönemin ardından gelen ilerleme ve ödüllendirilme. Özgüvenle ilerleme zamanıdır. Başarılarınızın tadını çıkarın.", reversed: "Başarısızlık, gecikme veya halkın onayı eksikliği. Zaferin tatmin edici olmaması veya kibir. Başarınızı paylaşmayı ve mütevazı olmayı öğrenin. Kibir tuzağına düşmeyin.", summary: "Gelen bir başarı ve zafer haberi." },
+            { id: 28, name: "Değnek Yedilisi", emoji: "🚧", upright: "Mücadele, savunma, kararlılık ve meydan okumayı simgeler. Konumunuzu veya inançlarınızı koruma ihtiyacı. Azimle ayakta durmanız gerektiğini gösterir. Sınırlarınızı belirleyin.", reversed: "Pes etme, bunalmışlık, inatçılık veya mücadeleden kaçınma. Savunmasız hissetme ve gücünüzü kaybetme. Güvenliğinizi yeniden tesis edin. Gereksiz mücadeleyi bırakın.", summary: "Pozisyonunuzu savunmanız gerekiyor." },
+            { id: 29, name: "Değnek Sekizlisi", emoji: "✈️", upright: "Hız, hareket, hava yolculuğu, ani değişiklikler ve iletişim hızının artması. İşlerin hızla ilerlediği, enerjinin aktığı bir dönem. Uzun zamandır beklenen haberlerin gelişi. Fırsatları kaçırmayın.", reversed: "Gecikme, hayal kırıklığı, acelecilik veya engellenme. Planların yavaşlaması ve sabırsızlık. Aceleci kararlar almaktan kaçının ve akışa izin verin. Sabırla bekleyin.", summary: "İşler hızla ilerliyor." },
+            { id: 30, name: "Değnek Dokuzlusu", emoji: "🤕", upright: "Savunma, azim, dayanıklılık ve son bir zorluğu işaret eder. Savaş yaralarınız olsa bile ayakta durma gücü. Geçmişteki tecrübelerinizden ders alma. Tetikte olun.", reversed: "Paranoya, inatçılık, savunmasızlık veya şüphe. Gereksiz yere savunmacı olma eğilimi. Gerçek tehditleri hayali olanlardan ayırın. Güvenlik duvarınızı indirin.", summary: "Son bir engelle yüzleşme cesareti." },
+            { id: 31, name: "Değnek Onlusu", emoji: "🏋️", upright: "Ağır yük, sorumluluk, baskı ve aşırı iş yükünü temsil eder. Başarı elde etmek için çok çalışıyorsunuz, ancak bu yük sizi yoruyor. Sorumluluklarınızı gözden geçirme zamanı. Yükü dağıtmayı öğrenin.", reversed: "Aşırı yükten kurtulma, yeni sorumluluklar veya baskıyı yönetme. Bir yükü bırakma kararı veya yükümlülüklerden kaçınma eğilimi. Yardım istemekten çekinmeyin. Kontrolü bırakın.", summary: "Üstünüzdeki yük çok ağır, hafifletin." },
+            { id: 32, name: "Değnek Prensi", emoji: "💌", upright: "Yeni bir fikir, ilham verici haber, coşku ve hızlı bir zihinsel başlangıcı simgeler. Enerjik ve heyecanlı bir genç figür. Yeni bir kariyer veya macera teklifi. Haberlere açık olun.", reversed: "Kötü haber, gecikme, kararsızlık veya engellenmiş coşku. Yüzeysellik ve hayalleri gerçeğe dönüştürmekte zorlanma. Daha pratik adımlar atın. Detayları gözden kaçırmayın.", summary: "İlham dolu, enerjik bir başlangıç." },
+            { id: 33, name: "Değnek Şövalyesi", emoji: "🐎", upright: "Hız, macera, eylem ve enerjik hareketi temsil eder. Hızla ilerleme ve heyecan verici bir teklif. Kendine güvenle hedefe ilerleme. Harekete geçme zamanı.", reversed: "Gecikme, öfke, sabırsızlık veya aceleci kararlar. Enerjinin dağılması ve planların yarıda kalması. Kendinizi kontrol etmeyi öğrenin. Dikkatsiz davranmaktan kaçının.", summary: "Hızla hedefinize doğru ilerliyorsunuz." },
+            { id: 34, name: "Değnek Kraliçesi", emoji: "🔥", upright: "Cesur, yaratıcı, odaklanmış, bağımsız ve sıcak bir figürdür. Kendi hayatının kraliçesi olmayı bilen, ilham veren, güçlü bir kadın enerjisi. Başkalarına ilham verin.", reversed: "Bencil, talepkâr, inatçı, kibirli veya çabuk sinirlenen. Gücünüzü başkalarını manipüle etmek için kullanma eğilimi. Kontrolünüzü olumluya yönlendirin. Kendinize odaklanmayı abartmayın.", summary: "Güçlü bir yaratıcı figür veya enerji." },
+            { id: 35, name: "Değnek Kralı", emoji: "🦁", upright: "Liderlik, vizyon, onur ve ilham veren karizmatik bir lideri simgeler. Büyük resmi görme ve başkalarını motive etme yeteneği. Cesur ve ilerici bir otorite. Vizyonunuzu gerçeğe dönüştürün.", reversed: "Zorba, talepkar, vicdansız veya otoriter. Liderlik yeteneğini kötüye kullanma veya vizyon eksikliği. Gücünüzü nazikçe kullanın. Liderlik tarzınızı gözden geçirin.", summary: "Vizyon sahibi ve doğal bir lider." },
+
+            // --- KÜÇÜK ARKANA (Minor Arcana) - Kupalar (Cups) - 14 Kart ---
+            { id: 36, name: "Kupa Ası", emoji: "🍷", upright: "Yeni bir duygusal başlangıcın, aşkın, sezginin veya yaratıcılığın müjdecisidir. Kalbinizin dolup taştığı, duygusal bolluk ve neşe dönemi. Yeni bir ilişki veya sanatsal ilham. Duygusal bir uyanış yaşayın.", reversed: "Engellenmiş duygular, duygusal boşluk veya geri çekilme. Sezginizi görmezden gelme veya duygusal olarak doyumsuz hissetme. Kalbinizi açın ve duygularınızı kabul edin. Duygusal tıkanıklık sizi yavaşlatıyor.", summary: "Yeni bir duygusal deneyimin başlangıcı." },
+            { id: 37, name: "Kupa İkilisi", emoji: "🤝", upright: "Birlik, uyum, ortaklık ve karşılıklı çekimi temsil eder. Ruh eşi bağlantıları veya güçlü, dengeli ilişkiler. Duygusal bir anlaşma veya barış. Karşılıklı saygı ve sevgi.", reversed: "Ayrılık, dengesizlik, güven eksikliği veya ayrışma. İlişkideki sorunlar veya bir bağın kopması. Uzlaşma için çaba gösterin. İlişkinizi dengelemeye odaklanın.", summary: "Güçlü ve uyumlu bir bağ kurma." },
+            { id: 38, name: "Kupa Üçlüsü", emoji: "👯", upright: "Kutlama, dostluk, topluluk ve başarı mutluluğunu simgeler. Sevinçli bir sosyal etkinlik veya başarılarınızın keyfini çıkarma. Uyum içinde olma. Sosyal çevreniz size destek oluyor.", reversed: "Aşırı hoşgörü, skandal, yalnızlık veya engellenen kutlama. Aşırıya kaçan davranışlar veya sosyal hayatta dışlanmışlık hissi. Dışlanmış hissedebilirsiniz.", summary: "Sosyal kutlamalar ve topluluk ruhu." },
+            { id: 39, name: "Kupa Dörtlüsü", emoji: "😒", upright: "Doymuşluk, bıkkınlık, ilgisizlik ve yeni teklifleri görmezden gelmeyi temsil eder. Hayatınızdaki nimetleri takdir etmeme ve küskünlük. Yeni bir fırsatı fark etmeme. Fırsatlar burnunuzun ucunda.", reversed: "Yeni fırsat, canlanma, kabul etme ve şükran. Teklifleri fark etme ve hayatın sunduğu iyilikleri görme. Durgunluktan çıkış. Uyanış yaşayın.", summary: "Hayatınızdaki fırsatları kaçırıyor olabilirsiniz." },
+            { id: 40, name: "Kupa Beşlisi", emoji: "😢", upright: "Kayıp, pişmanlık, keder ve geçmişe odaklanmayı simgeler. Gidenlerin ardından üzülmek ve kalanları görememek. Duygusal acı ve hayal kırıklığı. Gözyaşlarınızı silin ve devam edin.", reversed: "Kaybı kabul etme, ilerleme ve umudu geri kazanma. Geçmişi geride bırakarak iyileşme yoluna girme. Kalanlara odaklanma. Geçmişi bırakma zamanı.", summary: "Geçmişin kayıplarına takılı kalma." },
+            { id: 41, name: "Kupa Altılısı", emoji: "🏡", upright: "Çocukluk anıları, masumiyet, nostalji ve geçmişten gelen yardım. Rahatlık ve güvenlik arayışı. Tanıdık bir ortam veya eski bir arkadaşla yeniden bağlantı. Masumiyetinizi geri kazanın.", reversed: "Geçmişte yaşama, ilerleyememe, bağımsızlık ihtiyacı veya geçmişin sorunlarıyla yüzleşme. Büyümekten kaçınma. Geçmişe takılı kalmayın.", summary: "Geçmişten gelen tatlı bir anı veya yardım." },
+            { id: 42, name: "Kupa Yedilisi", emoji: "💭", upright: "Hayal, seçenekler, fantezi ve illüzyonu temsil eder. Gerçekdışı beklentiler veya çok fazla seçenek arasında kaybolma. Seçim yapamama. Gerçekliği ayırt edin.", reversed: "Gerçeklik, seçim yapma, irade gücü ve netlik. Sislerin dağılması ve gerçekçi bir bakış açısı kazanma. Önceliklerinizi belirleme. Sisler dağılıyor.", summary: "Çok fazla seçenek veya hayalperestlik." },
+            { id: 43, name: "Kupa Sekizlisi", emoji: "🚶", upright: "Terk etme, ilerleme, anlam arayışı ve hayal kırıklığını simgeler. Mevcut durumu bırakıp daha anlamlı bir şeye doğru yürüme kararı. Maddi rahatlığı manevi tatmin için feda etme. Yola çıkma zamanı.", reversed: "Korkudan geri dönme, takılı kalma veya vazgeçme zorluğu. Gerçekçi olmayan umutlara tutunma. Gitmek ve kalmak arasındaki mücadele. Değişimden korkmayın.", summary: "Mevcut durumu bırakıp daha anlamlı bir şeye doğru yürüme." },
+            { id: 44, name: "Kupa Dokuzlusu", emoji: "🧞", upright: "Dileklerin gerçekleşmesi, memnuniyet ve duygusal tatmini simgeler. Keyifli bir dönem, duygusal refah ve kendine güven. Başarılarınızın tadını çıkarma. İsteklerinizin gerçekleştiği dönem.", reversed: "Aşırı hoşgörü, tatmin olmama, kibir veya boş gurur. Maddi zevklere aşırı odaklanma. Gerçek mutluluğu dışarıda arama. Aşırıya kaçmaktan kaçının.", summary: "Dilekleriniz gerçekleşiyor." },
+            { id: 45, name: "Kupa Onlusu", emoji: "👨‍👩‍👧‍👦", upright: "Mutlu aile, kalıcı mutluluk, duygusal tatmin ve huzurun zirvesidir. Ev, ilişki ve duygusal yaşamınızda tam bir uyum. Hayallerinizin gerçekleşmesi. Tam bir duygusal tatmin.", reversed: "Aile uyumsuzluğu, kırık ilişkiler veya kalıcı olmayan mutluluk. Evde veya duygusal yaşamda huzursuzluk. Gerçekten neyin önemli olduğunu yeniden değerlendirin. İlişkilerinizi onarın.", summary: "En yüksek duygusal mutluluk ve huzur." },
+            { id: 46, name: "Kupa Prensi", emoji: "🌊", upright: "Romantik teklif, yeni davet veya sezgisel bir mesajın habercisidir. Hayalperest, nazik ve duygusal bir genç figürü temsil eder. Sanatsal yeteneklerinizi kullanma isteği. İlham veren bir teklif.", reversed: "Hayal kırıklığı, soğukluk, duygusal dengesizlik veya dürüst olmayan teklifler. Duygusal olarak kaçamak davranma. Duygusallıkta aşırıya kaçma. Teklifleri dikkatlice inceleyin.", summary: "Yeni bir duygusal teklif veya sanatsal yetenek." },
+            { id: 47, name: "Kupa Şövalyesi", emoji: "🦢", upright: "Romantik, çekici ve teklif getiren bir enerjiyi simgeler. Duygusal olarak hareket eden, kibar ve hayalperest bir figür. Aşk veya davetle ilgili hızlı bir gelişme. Kalbinizi takip edin.", reversed: "Gerçekçi olmayan, huysuz, kıskanç veya ruh hali değişkenliği. Duygusal olarak dengesiz veya tembel bir figür. Teklifin dürüstlüğünden şüphe etme. Hayalperestlikten kaçının.", summary: "Romantik bir teklif veya duygusal bir yaklaşım." },
+            { id: 48, name: "Kupa Kraliçesi", emoji: "💖", upright: "Şefkatli, sezgisel, duygusal ve besleyici bir figürdür. Derin bir empati ve bilgelikle başkalarını destekleme yeteneği. Kendi duygusal dengenizde olma. Başkalarına şefkat gösterin.", reversed: "Güvensiz, bağımlı, kendini feda eden veya duygusal dengesizlik. Aşırı duygusallık veya başkalarına aşırı bağımlılık. Kendi sınırlarınızı koruyun. Kendinizi ihmal etmeyin.", summary: "Derin sezgiye ve sevgiye sahip bir figür." },
+            { id: 49, name: "Kupa Kralı", emoji: "🔱", upright: "Olgun duygusal kontrol, merhamet ve dengeyi temsil eder. Bilge bir lider, iyi bir diplomat ve duygularını yönetmeyi başaran bir figür. Yaratıcı ve sanatsal otorite. Duygusal zekanızla yönetin.", reversed: "Kararsız, kötü niyetli, duygusal manipülasyon veya dengesiz. Duygusal gücü kötüye kullanma eğilimi. Kontrolsüz veya alkole düşkün bir figür. Kontrolü kaybetmeyin.", summary: "Duygusal açıdan olgun ve bilge bir lider." },
+
+            // --- KÜÇÜK ARKANA (Minor Arcana) - Kılıçlar (Swords) - 14 Kart ---
+            { id: 50, name: "Kılıç Ası", emoji: "⚔️", upright: "Zihinsel netlik, yeni fikir, zafer ve hakikati simgeler. Bir sorunun kökenine inme ve keskin bir zeka ile çözüm bulma. Zihinsel bir atılım dönemi. Hakikati kesin.", reversed: "Kafa karışıklığı, yıkım, aşırı güç veya yanlış kullanım. Bir fikrin yıkıcı hale gelmesi veya netlik eksikliği. Zihninizi yavaşlatın ve odaklanın. Zihinsel tıkanıklık sizi engelliyor.", summary: "Zihinsel bir atılım ve netlik." },
+            { id: 51, name: "Kılıç İkilisi", emoji: "🙈", upright: "Kararsızlık, çıkmaz ve görmezden gelmeyi temsil eder. İki seçenek arasında sıkışıp kalma ve karar vermekten kaçınma. Dengeyi koruma çabası. Gözlerinizi açın ve yüzleşin.", reversed: "Yalan, yanlış bilgi, kafa karışıklığı ve çözülme. Durumla yüzleşme zorunluluğu. Seçim yapmamanın size daha fazla zarar verdiğini görün. Dürüst olmanız gerekiyor.", summary: "Kritik bir karar vermekten kaçınma." },
+            { id: 52, name: "Kılıç Üçlüsü", emoji: "💔", upright: "Keder, kayıp, kalp kırıklığı ve ihaneti simgeler. Duygusal acının keskinliği ve üzüntü. Kaçınılmaz bir ayrılık veya acı veren bir yüzleşme. Kalbinizdeki acıyı kabul edin.", reversed: "İyileşme, affetme, acıyı bastırma veya kaybı kabullenme. Acıdan sonra toparlanma çabası. Affetmenin gücünü bulun. İyileşme yolunda ilerleyin.", summary: "Duygusal acı ve ayrılık." },
+            { id: 53, name: "Kılıç Dörtlüsü", emoji: "🛌", upright: "Dinlenme, iyileşme, huzur ve toparlanmayı temsil eder. Strese ara verme ve zihinsel molaya ihtiyaç duyma. Durgunluk dönemi. Vücudunuzun ve zihninizin dinlenmeye ihtiyacı var.", reversed: "Harekete geçme, uyanış, durgunluktan çıkma veya dikkatli olma ihtiyacı. Aşırı dinlenmeden sonra tekrar aksiyona geçme zorunluluğu. Aksiyona geçme zamanı.", summary: "Mutlaka dinlenmeniz gereken bir dönem." },
+            { id: 54, name: "Kılıç Beşlisi", emoji: "😞", upright: "Yenilgi, utanç, yıkım ve 'kazandım' diye düşünen kaybedeni simgeler. Bir çatışmada kazanılan zaferin aslında bir kayıp olduğu durumu. Pişmanlık ve düşmanlık. Herkesin kaybettiği bir durum.", reversed: "Affetme, uzlaşma, durumu düzeltme veya acının sonu. Kayıptan ders çıkarma ve barış arayışı. Gururu bir kenara bırakma. Uzlaşma arayışı.", summary: "Çatışmadan kaynaklanan kayıp ve pişmanlık." },
+            { id: 55, name: "Kılıç Altılısı", emoji: "🛶", upright: "Geçiş, kaçış, ilerleme ve zorlukları geride bırakmayı temsil eder. Zor bir durumdan uzaklaşma ve daha sakin sulara yelken açma. İyileşme yolculuğu. Geçiş dönemindesiniz.", reversed: "Sıkışıp kalma, ilerleme eksikliği, geri dönüş veya zorluklardan kaçamama. Bir durumu geride bırakmakta zorlanma. Hareketsizlik döngüsünü kırın. Geçmiş sizi tutuyor.", summary: "Zor bir durumdan uzaklaşma ve iyileşme." },
+            { id: 56, name: "Kılıç Yedilisi", emoji: "🏃", upright: "Sinsilik, hile, kaçamak ve bir şeyi gizlice almayı simgeler. Dürüst olmayan bir eylem veya bir durumdan gizlice sıyrılma çabası. Tamamen dürüst olmama. Dürüstlüğünüzü sorgulayın.", reversed: "Pişmanlık, itiraf, vicdan azabı ve dürüstlük. Yalanların ortaya çıkması veya vicdanınızla yüzleşme. Dürüstlüğün önemini anlama. Dürüstlüğün kıymetini bilin.", summary: "Gizli bir eylem veya bir şeyden kaçma." },
+            { id: 57, name: "Kılıç Sekizlisi", emoji: "⛓️", upright: "Kısıtlama, engellenme, çaresizlik ve kurban psikolojisini temsil eder. Kendini kısıtlanmış hissetme, ancak bu engellerin çoğunun zihinsel olduğunu gösterir. Korkularınız sizi bağlıyor. Zihinsel prangalarınızdan kurtulun.", reversed: "Serbest kalma, yeni bakış açısı ve kendi kendini kısıtlamadan kurtulma. Zihinsel sınırları aşma ve özgürleşme. Engellerin aslında var olmadığını görme. Özgürlüğe doğru adım atın.", summary: "Kendi yarattığınız hapishanede kısıtlanma." },
+            { id: 58, name: "Kılıç Dokuzlusu", emoji: " nightmares", upright: "Endişe, kabus, korku, kaygı ve uykusuzluğu simgeler. Gerçekten var olmayan sorunlar yüzünden zihinsel işkence çekme. Aşırı kaygı ve pişmanlık. Kaygı sizi tüketiyor.", reversed: "Umut, düzelme, korkuları serbest bırakma ve toparlanma. Kaygı döngüsünden çıkış ve rahatlama. Endişelerinizin gerçeklikten uzak olduğunu anlama. Rahatlayın ve huzur bulun.", summary: "Derin bir kaygı ve endişe dönemi." },
+            { id: 59, name: "Kılıç Onlusu", emoji: "🔪", upright: "Ani son, sırtından bıçaklanma, ihanet ve yıkımı temsil eder. Bir durumun en kötü noktasına ulaşması ve artık dibe vurulması. Bu son, bir yeniden doğuşu başlatacaktır. En kötüsü geride kaldı.", reversed: "İyileşme, kaçınılmaz sonu erteleme veya geçmişi bırakma. Zor bir sonun ardından toparlanma çabası. En kötü durumun atlatılması. Yeniden ayağa kalkın.", summary: "En kötü noktanın sonu." },
+            { id: 60, name: "Kılıç Prensi", emoji: "🌬️", upright: "Yeni fikirler, merak, iletişim ve hızlı bir zihinsel başlangıcı simgeler. Zihinsel olarak hevesli ve meraklı bir genç figürü temsil eder. Hızlı düşünme ve konuşma. Yeni fikirlerin enerjisi.", reversed: "Düşüncesizlik, aceleci, engellenen iletişim veya kararsızlık. Fikirlerinizi eyleme dönüştürmekte zorlanma. Sabırsızlık ve dikkatsizlik. Sabırsızlığınız size zarar verebilir.", summary: "Hızlı, ancak düşünülmemiş bir zihinsel enerji." },
+            { id: 61, name: "Kılıç Şövalyesi", emoji: "🌪️", upright: "Hızlı hareket, iddia, hırs ve cesareti simgeler. Gözü kara bir hızla hedefe ilerleme ve mücadele etme isteği. Kararlı ve enerjik bir figür. Dur durak bilmeyen enerji.", reversed: "Acelecilik, kızgınlık, yavaş ilerleme veya dikkatsizlik. Enerjinin yanlış yönlendirilmesi veya agresif davranışlar. Dikkatli ve planlı hareket etme. Öfkenizi kontrol edin.", summary: "Gözü kara bir hızla hedefe ilerleme." },
+            { id: 62, name: "Kılıç Kraliçesi", emoji: "🧠", upright: "Bağımsız, keskin zekalı, dürüst ve analitik bir figürdür. Duygusallıktan uzak, net ve objektif kararlar alma yeteneği. Yargılayıcı ama adil. Zihninizin gücünü kullanın.", reversed: "Kötü niyetli, soğuk, duygusuz veya acımasız eleştiri. Zekayı manipülasyon için kullanma eğilimi. Aşırı mantıkçılık ve duygusuzluk. Duygulara yer açın.", summary: "Netlik ve dürüstlükte usta bir figür." },
+            { id: 63, name: "Kılıç Kralı", emoji: "👨‍🎓", upright: "Zihinsel güç, otorite, analitik ve profesyonel bir lideri temsil eder. Yüksek zihinsel kapasite, net görüş ve etik liderlik. Entelektüel bilgelik. Bilgeliğinizle yönetin.", reversed: "Zorba, acımasız, aşırı kontrolcü veya duygusuz bir lider. Zihinsel gücü kötüye kullanma veya fikirleri dayatma. Esneklik eksikliği. Otoritenizi dengede tutun.", summary: "Yüksek zihinsel kapasite ve otorite." },
+
+            // --- KÜÇÜK ARKANA (Minor Arcana) - Tılsımlar (Pentacles) - 14 Kart ---
+            { id: 64, name: "Tılsım Ası", emoji: "💰", upright: "Yeni maddi başlangıç, bolluk, fırsat ve güvenliğin müjdecisidir. Maddi bir yatırım, iş veya gelir fırsatı. Fiziksel dünyada bir hediyenin gelişi. Yeni fırsatlara açık olun.", reversed: "Fırsat kaybı, mali zorluklar, cimrilik veya güvensizlik. Bir fırsatı görmezden gelme veya maddi konulara aşırı odaklanma. Maddi istikrarsızlık. Fırsatları kaçırmayın.", summary: "Maddi bir fırsatın kapısı açılıyor." },
+            { id: 65, name: "Tılsım İkilisi", emoji: " juggling", upright: "Dengeleme, değişim, öncelikleri belirleme ve esnekliği temsil eder. İki farklı şeyi veya taahhüdü yönetme zorunluluğu. Hayatın akışına uyum sağlama. Önceliklerinizi belirleyin.", reversed: "Dengesizlik, yanlış öncelikler veya organizasyon eksikliği. Aşırıya kaçma veya bir şeyi bırakma zorunluluğu. Kararsızlık nedeniyle bocalamak. Dengeyi yeniden kurun.", summary: "Birden fazla şeyi dengeleme ihtiyacı." },
+            { id: 66, name: "Tılsım Üçlüsü", emoji: "🏗️", upright: "Takım çalışması, ortaklık, öğrenme ve inşa etmeyi simgeler. Yeteneklerinizi kullanarak bir projeyi hayata geçirme. İşbirliği ve profesyonel başarı. Birlikten kuvvet doğar.", reversed: "Nitelik eksikliği, kötü takım çalışması veya vasatlık. Projenizde yeterli çabayı göstermeme. Destek eksikliği veya yeteneklerinizi küçümseme. Takım çalışmasına odaklanın.", summary: "Ortak çaba ve yetenekle başarı." },
+            { id: 67, name: "Tılsım Dörtlüsü", emoji: "🔒", upright: "Kontrol, güvenlik, sahiplenme ve cimriliği temsil eder. Maddi olarak güvende hissetme arzusu, ancak bu durum aşırı bir biriktirmeye dönüşebilir. Değişime direniş. Sahiplenme eğilimi.", reversed: "Para harcama, paylaşma, güvensizlik veya biriktirmeye son verme. Maddi kontrolü kaybetme korkusu. Sahiplenmek yerine paylaşmayı öğrenin. Kontrolü bırakın.", summary: "Maddi güvenliğe aşırı bağlanma." },
+            { id: 68, name: "Tılsım Beşlisi", emoji: "🏚️", upright: "Yoksulluk, kayıp, güvensizlik ve dışlanmış hissetmeyi simgeler. Maddi veya manevi yoksunluk. Yardım arayışını görmezden gelme. Zor bir dönemin ortasında olma. Umut ışığını arayın.", reversed: "Mali iyileşme, kayıptan kurtulma ve yardım bulma. En kötü durumun bitişi ve iyileşme yoluna girme. Bir çıkış yolu görmeye başlama. Yardım istemekten çekinmeyin.", summary: "Mali veya manevi yoksunluk hissi." },
+            { id: 69, name: "Tılsım Altılısı", emoji: "🎁", upright: "Bağış, cömertlik, hayırseverlik ve verme/alma dengesini simgeler. Mali yardım sağlama veya alma. Eşit ve adil bir paylaşım. Cömertliğinizle öne çıkın.", reversed: "Eşitsizlik, borç, cimrilik veya çıkar için verme. Mali dengesizlik. Maddi konularda bencillik veya manipülasyon. Adaletli olmaya çalışın.", summary: "Mali denge ve yardımseverlik." },
+            { id: 70, name: "Tılsım Yedilisi", emoji: " patiently", upright: "Değerlendirme, sabır, yatırım ve uzun vadeli görüşü temsil eder. Projenizin meyvelerini bekleme ve sonuçları sabırla değerlendirme. Acele etmeme. Sabırla bekleyin.", reversed: "Sabırsızlık, düşük ödüller, acelecilik veya endişe. Yatırımınızın sonucundan memnun olmama. Erken vazgeçme eğilimi. Sabırsızlığınız size zarar verebilir.", summary: "Yatırımınızın sonucunu bekleme zamanı." },
+            { id: 71, name: "Tılsım Sekizlisi", emoji: "🛠️", upright: "Çıraklık, beceri, odaklanma ve detaylara dikkat etmeyi simgeler. Zanaatınıza veya işinize yoğunlaşma. Emek vererek mükemmelliğe ulaşma. Çalışmaya devam edin.", reversed: "Mükemmeliyetçilik eksikliği, hızlı iş veya beceriksizlik. Yüksek standartlardan ödün verme. İşinize yeterince odaklanmama. Detaylara dikkat edin.", summary: "Öğrenmeye ve detaylı çalışmaya odaklanma." },
+            { id: 72, name: "Tılsım Dokuzlusu", emoji: "🍇", upright: "Maddi bağımsızlık, lüks, başarı ve kendini ödüllendirmeyi temsil eder. Kendi çabanızla elde edilen refah ve güvende hissetme. Keyif ve huzur. Başarılarınızın tadını çıkarın.", reversed: "Güvenlik eksikliği, hayal kırıklığı, bağımlılık veya para kaybı. Başarıyı başkalarına borçlu olma. Maddi bağımsızlıkta zorlanma. Kendi gücünüze güvenin.", summary: "Maddi refah ve bireysel başarı." },
+            { id: 73, name: "Tılsım Onlusu", emoji: " inherited", upright: "Aile mirası, kalıcı başarı, gelenek ve zenginliği simgeler. Ailevi destek, uzun vadeli güvenlik ve topluluk içinde refah. Bir döngünün tamamlanması. Ailevi destek sizi koruyor.", reversed: "Aile sorunları, mali kayıp, miras anlaşmazlığı veya istikrarsızlık. Güvenliğinizi kaybetme korkusu. Ailevi bağların zayıflaması. Ailevi sorunlara odaklanın.", summary: "Uzun vadeli aile ve mali güvenlik." },
+            { id: 74, name: "Tılsım Prensi", emoji: "🌱", upright: "Yeni iş, pratik, güvenilir ve hevesli bir enerjiyi temsil eder. Yavaş ama istikrarlı bir şekilde ilerleme. Yeni bir maddi teklif veya projeye başlama. Yavaş ve emin adımlar.", reversed: "Tembel, dikkatsiz, sorumsuz veya hırssızlık. Fırsatları kaçırma veya yavaş ilerleme. Maddi konularda ciddiyetsizlik. Ciddiyetinizi artırın.", summary: "Maddi konularda pratik ve güvenilir bir başlangıç." },
+            { id: 75, name: "Tılsım Şövalyesi", emoji: "🚜", upright: "Çalışkan, sabırlı, güvenilir ve yavaş ilerlemeyi simgeler. Sorumluluk sahibi ve kararlı bir figür. Yavaş ama emin adımlarla hedefe ulaşma. Kararlılıkla ilerleyin.", reversed: "Durgunluk, tembellik, dikkat eksikliği veya inatçılık. Aşırı yavaş hareket etme veya fırsatları kaçırma. Değişime direnme. Harekete geçme zamanı.", summary: "Azimle, yavaş ama emin adımlarla ilerleme." },
+            { id: 76, name: "Tılsım Kraliçesi", emoji: "🌿", upright: "Besleyici, pratik, evcimen, lüks ve güvende hissetmeyi temsil eder. Başkalarını destekleyen, maddi ve duygusal rahatlık sağlayan bir figür. Güçlü bir anne figürü. Besleyici bir enerji.", reversed: "Kıskançlık, güvensizlik, aşırı koruyucu veya maddi odaklılık. Pratiklikten uzaklaşma. Kendi ihtiyaçlarını ihmal etme. Kendinize odaklanın.", summary: "Pratik ve şefkatli bir figür." },
+            { id: 77, name: "Tılsım Kralı", emoji: "💎", upright: "Başarılı, güvenilir, iş adamı, bolluk ve pratik liderliği simgeler. Maddi başarı ve refahın zirvesi. Güçlü bir mali otorite. Mali bilgelik sizi yönetiyor.", reversed: "Yolsuzluk, açgözlülük, cimrilik veya zevk düşkünü. Gücünü kötüye kullanan veya maddi kayıplar yaşayan bir figür. Güvenilmezlik. Dürüstlüğünüzü koruyun.", summary: "Maddi başarı ve refahın zirvesi." }
+        ];
+        
+        // --- FIREBASE GLOBALS ---
+        let db, auth, userId, isAuthReady; 
+
+        // Card Display Elements
+        const readingAreaEl = document.getElementById('reading-area');
+        const questionInputEl = document.getElementById('question-input');
+        const finalSummaryEl = document.getElementById('final-summary');
+        const loadingOverlayEl = document.getElementById('loading-overlay');
+        const loadingTextEl = document.getElementById('loading-text');
+        const cardContainers = [
+            document.getElementById('card-1-container'),
+            document.getElementById('card-2-container'),
+            document.getElementById('card-3-container')
+        ];
+
+        // Ensure Firebase initializes on load
+        window.addEventListener('load', () => {
+             if (window.initializeFirebase) {
+                window.initializeFirebase();
+             }
+        });
+
+
+        // Function to create a unique array of random indices (Fallback)
+        function getUniqueRandomCards(deckSize, count) {
+            const indices = new Set();
+            while (indices.size < count) {
+                indices.add(Math.floor(Math.random() * deckSize));
+            }
+            return Array.from(indices);
+        }
+
+        // --- YAPAY ZEKA KART SEÇİMİ ---
+        async function getAICardSelection(question, deck) {
+            console.log("AI ile kart seçimi başlatılıyor...");
+            const cardListForAI = deck.map(card => ({
+                id: card.id,
+                name: card.name,
+                summary: card.summary
+            }));
+
+            // Yapay Zekaya gönderilecek talimatlar
+            const systemPrompt = `Sen bir Tarot Ustasısın. Kullanıcının sorusunu, aşağıdaki 78 kartlık desteden (ID, İsim, Özet) analiz ederek, Durum, Engel/Yol ve Sonuç pozisyonlarına en uygun olan 3 farklı kartın ID'sini seçmelisin. Seçilen kart ID'leri benzersiz olmalı (0-77 arasında, hepsi birbirinden farklı). Yanıtını sadece JSON formatında döndür.`;
+            
+            const userQuery = `Kullanıcının sorusu: "${question}". Desteyi analiz et ve bu soru için en uygun 3 kartın ID'sini seç. Destekleyici bilgi: ${JSON.stringify(cardListForAI)}`;
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            "selectedCards": { 
+                                type: "ARRAY", 
+                                items: { type: "NUMBER" }, 
+                                description: "Kullanıcının sorusuna en uygun 3 benzersiz kart ID'si (0-77 arası)."
+                            },
+                            "selectionRationale": {
+                                type: "STRING",
+                                description: "Kartların neden seçildiğine dair kısa bir açıklama (Türkçe)."
+                            }
+                        }
+                    }
+                }
+            };
+
+            const apiKey = ""; 
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+            // API Çağrısı ve Üstel Geri Çekilme (Exponential Backoff) ile tekrar deneme
+            for (let attempt = 0; attempt < 3; attempt++) {
+                try {
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`API yanıtı başarısız oldu: ${response.status}`);
+                    }
+
+                    const result = await response.json();
+                    
+                    const jsonString = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (!jsonString) {
+                        throw new Error("Yapay Zeka'dan boş veya geçersiz JSON yanıtı geldi.");
+                    }
+                    
+                    const parsedJson = JSON.parse(jsonString);
+                    const selectedIds = parsedJson?.selectedCards;
+
+                    if (selectedIds && Array.isArray(selectedIds) && selectedIds.length === 3) {
+                        // Seçilen ID'lerin 0-77 aralığında ve benzersiz olduğunu kontrol et
+                        const validIds = selectedIds.filter(id => id >= 0 && id <= 77);
+                        if (new Set(validIds).size === 3) {
+                            console.log("AI tarafından seçilen kart ID'leri:", validIds);
+                            return validIds;
+                        } else {
+                             throw new Error("AI, benzersiz veya geçerli ID'ler döndürmedi.");
+                        }
+                    } else {
+                        throw new Error("AI yanıt yapısı beklenen formatta değildi.");
+                    }
+
+                } catch (error) {
+                    console.error(`API Çağrısı Başarısız (Deneme ${attempt + 1}):`, error);
+                    if (attempt < 2) {
+                        const delay = Math.pow(2, attempt) * 1000; // 1s, 2s
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                    }
+                }
+            }
+            
+            // 3 deneme başarısız olursa
+            return null;
+        }
+
+
+        // Main reading function
+        async function startReading() { 
+            const question = questionInputEl.value.trim();
+            const submitButton = document.getElementById('submit-button');
+
+            if (question.length < 10) {
+                submitButton.textContent = "Lütfen 10 karakterden uzun, anlamlı bir soru yazın!";
+                submitButton.classList.remove('magic-button');
+                submitButton.classList.add('bg-red-600', 'hover:bg-red-700');
+                
+                setTimeout(() => {
+                    submitButton.textContent = "Giriş ve Kartları Seç";
+                    submitButton.classList.remove('bg-red-600', 'hover:bg-red-700');
+                    submitButton.classList.add('magic-button');
+                }, 3000);
+                return;
+            }
+
+            // 1. Loading Başlat ve Setup
+            loadingTextEl.textContent = "Sorunuz analiz ediliyor ve kartlar seçiliyor...";
+            loadingOverlayEl.classList.remove('hidden');
+            loadingOverlayEl.classList.add('flex');
+            readingAreaEl.classList.add('hidden');
+            submitButton.disabled = true;
+
+            // --- KARTLARI SIFIRLAMA ---
+            cardContainers.forEach(container => {
+                container.classList.remove('revealed'); 
+                container.querySelector('.card-front').classList.add('hidden');
+                container.querySelector('.card-back').style.display = 'flex';
+            });
+            
+            let finalCardIndices;
+            
+            // 2. AI ile Kart Seçimi (Güçlü blok)
+            const aiSelectedIds = await getAICardSelection(question, TAROT_DECK);
+
+            if (aiSelectedIds) {
+                finalCardIndices = aiSelectedIds;
+                loadingTextEl.textContent = "Kartlar sorunuzun enerjisine göre seçildi...";
+            } else {
+                // FALLBACK: AI başarısız olursa rastgele çekim yap
+                finalCardIndices = getUniqueRandomCards(TAROT_DECK.length, 3);
+                loadingTextEl.textContent = "Seçim sistemine ulaşılamadı. Rastgele kart çekimine geçildi...";
+                console.warn("AI seçimi başarısız oldu. Rastgele kart çekimine geçildi.");
+            }
+            
+            const selectedCards = finalCardIndices.map(index => ({
+                card: TAROT_DECK[index],
+                isReversed: Math.random() < 0.5, // Ters/Düz rastgele kalır
+                position: ''
+            }));
+            
+            selectedCards[0].position = "Durum (Geçmişin Etkisi)";
+            selectedCards[1].position = "Engel/Yol (Şimdiki Eylem)";
+            selectedCards[2].position = "Sonuç (Gelecek Potansiyeli)";
+
+            // Kartların Görsel Hazırlığı
+            renderCardVisuals(selectedCards);
+            
+            // Kart Çekimi Simülasyonu (Kısa bekleme)
+            await new Promise(resolve => setTimeout(resolve, 1500)); 
+
+            // --- GÖSTERİM BLOKU ---
+
+            // 3. Loading Kapat
+            loadingOverlayEl.classList.remove('flex');
+            loadingOverlayEl.classList.add('hidden');
+
+            // 4. Sonuç Alanını Göster ve Düğmeyi Aktif Et
+            readingAreaEl.classList.remove('hidden');
+            submitButton.disabled = false;
+            
+            // 5. Firestore'a Kaydet (Statik yorumla)
+            const readingData = {
+                question: question,
+                cards: selectedCards,
+                summary: "Statik yorum: Kullanıcı kendi yorumunu çıkardı."
+            };
+            saveReading(readingData);
+        }
+
+        // Only handles the visual part of the cards and their individual meanings
+        function renderCardVisuals(selectedCards) {
+            
+            selectedCards.forEach((item, index) => {
+                const meaningKey = item.isReversed ? 'reversed' : 'upright';
+                const cardContainer = cardContainers[index];
+                const cardFront = cardContainer.querySelector('.card-front');
+                const cardBack = cardContainer.querySelector('.card-back');
+                const meaningDiv = document.getElementById(`meaning-${index + 1}`);
+
+                // 1. Render Card Visual Content (Içerik Ekleme)
+                cardFront.innerHTML = `
+                    <div class="flex flex-col items-center justify-center p-2 h-full w-full">
+                        <span class="text-5xl mb-2">${item.card.emoji}</span>
+                        <p class="font-bold text-lg text-center leading-tight">${item.card.name}</p>
+                        <p class="text-sm mt-1">(${item.isReversed ? 'Ters' : 'Düz'})</p>
+                    </div>
+                `;
+                if (item.isReversed) {
+                    cardFront.classList.add('reversed-card');
+                } else {
+                    cardFront.classList.remove('reversed-card');
+                }
+                
+                // 2. Kartı anında aç (Arka yüzü gizle, ön yüzü göster)
+                cardBack.style.display = 'none';
+                cardFront.classList.remove('hidden');
+                cardContainer.classList.add('revealed'); 
+
+                // 3. Render Detailed Meaning
+                meaningDiv.innerHTML = `
+                    <h3 class="text-xl font-bold text-old-gold mb-2">${index + 1}. Kart: ${item.card.name} (${item.position})</h3>
+                    <p class="text-md text-gray-300 mb-4">
+                        <span class="font-semibold text-old-gold">${item.isReversed ? 'Ters Anlamı:' : 'Düz Anlamı:'}</span> 
+                        ${item.card[meaningKey]}
+                    </p>
+                    <div class="h-px bg-gray-700 last:hidden"></div>
+                `;
+            });
+        }
+        
+    </script>
+</body>
+</html>
